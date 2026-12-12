@@ -1,10 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Xml.Linq;
+
 
 namespace DeviceManagement
 {
@@ -35,6 +31,22 @@ namespace DeviceManagement
 
         public int ErrorCount => _errorCount;
 
+        public int Temperature
+        {
+            get => _temperature;
+            set
+            {
+                if (value < -50 || value > 150)
+                {
+                    RegisterError();
+                    throw new ArgumentOutOfRangeException(nameof(value), "Температура поза діапазоном -50..150 °C");
+                }
+                _temperature = value;
+            }
+        }
+
+        public abstract int PowerWatts { get; }
+
         static ComputerDevice()
         {
             _counter = 0;
@@ -54,22 +66,7 @@ namespace DeviceManagement
             Name = name;
             Console.WriteLine($"ComputerDevice(\"{name}\"), Id={Id}");
         }
-
-        public int Temperature
-        {
-            get => _temperature;
-            set
-            {
-                if (value < -50 || value > 150)
-                {
-                    RegisterError();
-                    throw new ArgumentOutOfRangeException(nameof(value), "Температура поза діапазоном -50..150 °C");
-                }
-                _temperature = value;
-            }
-        }
-
-        public abstract int PowerWatts { get; }     
+           
         public abstract string Work();              
 
         public virtual void TurnOn()
@@ -144,47 +141,80 @@ namespace DeviceManagement
     sealed class Server : Computer
     {
         public int Raid { get; set; }
-        
-        public Server() : this("Сервер", 16, 128)
+
+        public Server() : base("Сервер", 16, 128)
         {
-            
+            Raid = 0;
             Console.WriteLine("Server()");
         }
 
-        public Server(string name, int cores, int ramGb) : base(name, cores, ramGb)
+        public Server(string name, int cores, int ramGb, int raid) : base(name, cores, ramGb)
         {
-            Console.WriteLine($"  [ctor] Server(\"{name}\")");
+            Raid = raid;
+            Console.WriteLine($"Server(\"{name}\")");
         }
 
         public override void TurnOn()
         {
             base.TurnOn();
-            Console.WriteLine($"  {Name}: запуск служб...");
+            Console.WriteLine($"{Name}: запуск служб...");
         }
 
         public override string Work() => $"{Name}: обслуговує запити клієнтів";
+
+        public override string GetReport()
+        {
+            string report = base.GetReport() + $", RAID={Raid}";
+            return report;
+        }
     }
 
     class Printer : ComputerDevice
     {
         private int _ink = 100;
+        public bool IsColored { get; }
 
-        // Властивість з обмеженням 0..100
         public int InkPercent
         {
             get => _ink;
-            set => _ink = Math.Clamp(value, 0, 100);
+            set
+            {
+                if (value < 0) _ink = 0;
+                else if (value > 100) _ink = 100;
+                else _ink = value;
+            }
         }
 
-        public Printer() : this("Принтер") { }
-        public Printer(string name) : base(name)
+        public Printer() : base("Принтер")
         {
-            Console.WriteLine($"  [ctor] Printer(\"{name}\")");
+            IsColored = false;
+            Console.WriteLine("Printer()");
+        }
+
+        public Printer(string name, bool isColored) : base(name)
+        {
+            IsColored = isColored;
+            Console.WriteLine($"Printer(\"{name}\", \"{isColored}\")");
         }
 
         public override int PowerWatts => 30;
-        public override string Work() => InkPercent > 0 ? $"{Name}: друкує" : $"{Name}: немає чорнила!";
-        public override string GetReport() => base.GetReport() + $", чорнило={InkPercent}%";
+        public override string Work()
+        {
+            if (InkPercent > 0)
+                return $"{Name}: друкує";
+            else
+                return $"{Name}: немає чорнила!";
+        }
+
+        public override string GetReport()
+        {
+            string colorText;
+            if (IsColored) colorText = "кольоровий";
+            else colorText = "чорно-білий";
+
+            string report = base.GetReport() + $", чорнило={InkPercent}%, {colorText}";
+            return report;
+        }
     }
 
     class Router : ComputerDevice
@@ -194,58 +224,80 @@ namespace DeviceManagement
         public Router(string name, string ip) : base(name)
         {
             IpAddress = ip;
-            Console.WriteLine($"  [ctor] Router(\"{name}\", {ip})");
+            Console.WriteLine($"Router(\"{name}\", {ip})");
         }
 
         public override int PowerWatts => 12;
         public override string Work() => $"{Name} ({IpAddress}): маршрутизує трафік";
     }
 
-    // ======================= ПРИВАТНИЙ КОНСТРУКТОР: одинак (Singleton) =======================
     sealed class DeviceManager
     {
         private static DeviceManager _instance;
         private readonly List<ComputerDevice> _devices = new List<ComputerDevice>();
 
-        public static DeviceManager Instance => _instance ??= new DeviceManager();
-
-        // Приватний: у системі має бути рівно один менеджер, створити другий ззовні не можна
-        private DeviceManager()
+        public static DeviceManager Instance
         {
-            Console.WriteLine("[private ctor] DeviceManager створено");
+            get
+            {
+                if (_instance == null)
+                {
+                    _instance = new DeviceManager();
+                }
+                return _instance;
+            }
         }
 
-        public void Add(ComputerDevice d) => _devices.Add(d);
+        private DeviceManager()
+        {
+            Console.WriteLine("[private] DeviceManager створено");
+        }
+
+        public void Add(ComputerDevice device)
+        {
+            _devices.Add(device);
+        }
+
         public IEnumerable<ComputerDevice> Devices => _devices;
 
         public void RunAll(DeviceLogger log)
         {
-            foreach (var d in _devices)
+            foreach (var device in _devices)
             {
-                d.TurnOn();
-                Console.WriteLine("  " + d.Work());   // поліморфізм
-                log.Log(d.GetReport());
+                device.TurnOn();
+                Console.WriteLine(device.Work());   
+                log.Log(device.GetReport());
             }
         }
     }
 
-    // ======================= МЕТОД-РОЗШИРЕННЯ =======================
     static class DeviceExtensions
     {
-        // Додає функціональність без зміни коду ієрархії
-        public static string ToShortInfo(this ComputerDevice d) =>
-            $"{d.GetType().Name}#{d.Id} [{(d.IsOn ? "ON" : "OFF")}] {d.PowerWatts} Вт";
+        public static string ToShortInfo(this ComputerDevice device)
+        {
+            string state;
+            if (device.IsOn)
+            {
+                state = "ON";
+            }
+            else
+            {
+                state = "OFF";
+            }
+
+            string typeName = device.GetType().Name;
+
+            return typeName + "#" + device.Id + " [" + state + "] " + device.PowerWatts + " Вт";
+        }
     }
 
-    // ======================= IDisposable + фіналізатор =======================
-    // Володіє керованим (StreamWriter) і некерованим (AllocHGlobal) ресурсом.
     sealed class DeviceLogger : IDisposable
     {
         private StreamWriter _writer;
         private IntPtr _buffer;
         private readonly string _path;
         private bool _disposed;
-        private const int BufferSize = 1024;   // розмір некерованого буфера в байтах
+        private const int BufferSize = 1024;   
         public string Tag { get; }
 
         public DeviceLogger(string tag)
@@ -260,7 +312,6 @@ namespace DeviceManagement
         {
             if (_disposed) throw new ObjectDisposedException(nameof(DeviceLogger));
 
-            // копіюємо початок повідомлення в некерований буфер (не більше його розміру!)
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes(message);
             int count = Math.Min(bytes.Length, BufferSize);
             Marshal.Copy(bytes, 0, _buffer, count);
@@ -271,22 +322,19 @@ namespace DeviceManagement
         public void Dispose()
         {
             Dispose(true);
-            GC.SuppressFinalize(this);   // фіналізатор вже не потрібен
+            GC.SuppressFinalize(this);  
         }
 
-        // sealed-клас, тому метод private; у незапечатаному був би protected virtual
         private void Dispose(bool disposing)
         {
             if (_disposed) return;
 
             if (disposing)
             {
-                // тільки тут можна чіпати інші керовані об'єкти
                 _writer?.Dispose();
                 File.Delete(_path);
             }
 
-            // некерований ресурс звільняємо в обох випадках
             if (_buffer != IntPtr.Zero)
             {
                 Marshal.FreeHGlobal(_buffer);
@@ -294,7 +342,7 @@ namespace DeviceManagement
             }
 
             _disposed = true;
-            Console.WriteLine($"    [Dispose({disposing})] логер \"{Tag}\"");
+            Console.WriteLine($"[Dispose({disposing})] логер \"{Tag}\"");
         }
 
         ~DeviceLogger()
@@ -303,7 +351,6 @@ namespace DeviceManagement
         }
     }
 
-    // ======================= ДЕМОНСТРАЦІЇ GC =======================
     static class GcDemo
     {
         public static void Generations()
@@ -322,14 +369,14 @@ namespace DeviceManagement
 
         public static void ForcedCollection()
         {
-            Console.WriteLine($"Пам'ять до створення сміття:  {GC.GetTotalMemory(false):N0} байт");
+            Console.WriteLine($"Пам'ять до створення сміття: {GC.GetTotalMemory(false):N0} байт");
             MakeGarbage();
-            Console.WriteLine($"Пам'ять після створення:      {GC.GetTotalMemory(false):N0} байт");
+            Console.WriteLine($"Пам'ять після створення: {GC.GetTotalMemory(false):N0} байт");
 
             int before = GC.CollectionCount(0);
-            GC.Collect();                        // примусове збирання
-            GC.WaitForPendingFinalizers();       // чекаємо фіналізатори
-            GC.Collect();                        // добираємо об'єкти, що чекали на фіналізацію
+            GC.Collect();                        
+            GC.WaitForPendingFinalizers();       
+            GC.Collect();                        
             Console.WriteLine($"Пам'ять після GC.Collect():   {GC.GetTotalMemory(true):N0} байт");
             Console.WriteLine($"Збирань gen0 виконано: {GC.CollectionCount(0) - before}");
         }
@@ -338,15 +385,18 @@ namespace DeviceManagement
         private static void MakeGarbage()
         {
             var list = new List<byte[]>();
-            for (int i = 0; i < 1000; i++) list.Add(new byte[1000]);
+            for (int i = 0; i < 1000; i++)
+            {
+                list.Add(new byte[1000]);
+            }              
         }
 
         public static void LargeObjects()
         {
             var small = new byte[1_000];
-            var large = new byte[100_000];   // понад 85 000 байт - Large Object Heap
-            Console.WriteLine($"Малий масив (1 КБ):    gen {GC.GetGeneration(small)}");
-            Console.WriteLine($"Великий масив (100 КБ): gen {GC.GetGeneration(large)} (LOH вважається gen2 одразу)");
+            var large = new byte[100_000];  
+            Console.WriteLine($"Малий масив (1 КБ): gen {GC.GetGeneration(small)}");
+            Console.WriteLine($"Великий масив (100 КБ): gen {GC.GetGeneration(large)}");
 
             int g0 = GC.CollectionCount(0), g2 = GC.CollectionCount(2);
             for (int i = 0; i < 500; i++) { var tmp = new byte[100_000]; GC.KeepAlive(tmp); }
@@ -359,8 +409,8 @@ namespace DeviceManagement
 
         public static void FinalizationQueue()
         {
-            Abandon("suppressed", returnToQueue: false);
-            Abandon("returned", returnToQueue: true);
+            Abandon("suppressed", false);
+            Abandon("returned", true);
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -371,43 +421,41 @@ namespace DeviceManagement
         private static void Abandon(string tag, bool returnToQueue)
         {
             var logger = new DeviceLogger(tag);
-            GC.SuppressFinalize(logger);                    // видалили з черги фіналізації
-            if (returnToQueue) GC.ReRegisterForFinalize(logger);   // повернули назад
-            // посилання втрачається при виході з методу
+            GC.SuppressFinalize(logger);                  
+            if (returnToQueue) GC.ReRegisterForFinalize(logger);  
         }
 
         public static void WeakReferences()
         {
-            MakeWeak(out WeakReference shortRef, out WeakReference longRef, out DeviceLogger strong);
-            Print("1. Об'єкт створено, є сильне посилання", shortRef, longRef);
+            MakeWeak(out WeakReference weakRef, out DeviceLogger strong);
+            Print("1. Об'єкт створено, є сильне посилання", weakRef);
 
             GC.Collect();
-            Print("2. GC.Collect(), сильне посилання ще є", shortRef, longRef);
+            Print("2. GC.Collect(), сильне посилання ще є", weakRef);
 
             strong = null;
             GC.Collect();
-            Print("3. Посилання прибрано, GC.Collect() (об'єкт у черзі фіналізації)", shortRef, longRef);
+            Print("3. Посилання прибрано, GC.Collect()", weakRef);
 
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            Print("4. Фіналізатор виконано, ще один GC.Collect()", shortRef, longRef);
+            Print("4. Фіналізатор виконано, ще один GC.Collect()", weakRef);
         }
 
-        // out-параметри замість кортежу: у Debug компілятор створює прихований тимчасовий
-        // кортеж, який тримав би сильне посилання на об'єкт до кінця методу.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void MakeWeak(out WeakReference shortRef, out WeakReference longRef, out DeviceLogger strong)
+        private static void MakeWeak(out WeakReference weakRef, out DeviceLogger strong)
         {
             strong = new DeviceLogger("weak");
-            shortRef = new WeakReference(strong, false);   // коротке: очищається ДО фіналізації
-            longRef = new WeakReference(strong, true);     // довге: тримається ПІСЛЯ фіналізації
+            weakRef = new WeakReference(strong);
         }
 
-        private static void Print(string stage, WeakReference s, WeakReference l) =>
-            Console.WriteLine($"{stage}\n    коротке IsAlive={s.IsAlive}, довге IsAlive={l.IsAlive}");
+        private static void Print(string stage, WeakReference w)
+        {
+            Console.WriteLine(stage);
+            Console.WriteLine("    IsAlive=" + w.IsAlive);
+        }
     }
 
-    // ======================= ГОЛОВНА ПРОГРАМА =======================
     class Program
     {
         static void Header(string text) => Console.WriteLine($"\n===== {text} =====");
@@ -423,34 +471,39 @@ namespace DeviceManagement
             var pc = new Computer("Офісний ПК", 8, 16);
             var printer = new Printer();
             var router = new Router("Роутер", "192.168.0.1");
+            var fileServer = new Server("Файловий сервер", 8, 64, 5);    
+            var colorPrinter = new Printer("Кольоровий принтер", true);    
 
             Header("Singleton з приватним конструктором");
             var manager = DeviceManager.Instance;
-            // var m2 = new DeviceManager();   // помилка компіляції
+
             Console.WriteLine($"Той самий екземпляр: {ReferenceEquals(manager, DeviceManager.Instance)}");
-            foreach (var d in new ComputerDevice[] { server, pc, printer, router }) manager.Add(d);
+            foreach (var d in new ComputerDevice[] { server, pc, printer, router, fileServer, colorPrinter })
+            {
+                manager.Add(d);
+            }
 
             Header("Поліморфізм, virtual/override, логер (using)");
             using (var logger = new DeviceLogger("main"))
             {
                 manager.RunAll(logger);
-            }   // Dispose() викликається автоматично
+            }   
 
             Header("Метод-розширення");
             foreach (var d in manager.Devices) Console.WriteLine("  " + d.ToShortInfo());
 
             Header("Explicit implementation інтерфейсів");
-            // pc.Reset();                         // помилка компіляції: метод прихований
-            ((IPowerControllable)pc).Reset();      // перезавантаження
+
+            ((IPowerControllable)pc).Reset();      
             IDiagnosable diag = pc;
-            diag.Reset();                          // скидання діагностики
+            diag.Reset();                         
 
             Header("Властивість Temperature");
-            server.Temperature = 60;               // коректне значення
-            try { server.Temperature = 500; }      // некоректне значення
+            server.Temperature = 60;               
+            try { server.Temperature = 500; }     
             catch (ArgumentOutOfRangeException ex) { Console.WriteLine("  Помилка: " + ex.Message); }
-            Console.WriteLine("  " + server.GetReport());   // температура 60, помилок 1
-            printer.InkPercent = 250;              // буде обмежено до 100
+            Console.WriteLine("  " + server.GetReport());  
+            printer.InkPercent = 250;             
             Console.WriteLine("  " + printer.GetReport());
 
             Header("GC: покоління");
