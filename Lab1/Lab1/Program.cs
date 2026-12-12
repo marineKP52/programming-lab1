@@ -2,7 +2,7 @@
 using System.Runtime.InteropServices;
 
 
-namespace DeviceManagement
+namespace Lab1
 {
     interface IPowerControllable
     {
@@ -262,7 +262,7 @@ namespace DeviceManagement
 
         public void RunAll(DeviceLogger log)
         {
-            foreach (var device in _devices)
+            foreach (ComputerDevice device in _devices)
             {
                 device.TurnOn();
                 Console.WriteLine(device.Work());   
@@ -355,7 +355,7 @@ namespace DeviceManagement
     {
         public static void Generations()
         {
-            var logger = new DeviceLogger("gen");
+            DeviceLogger logger = new DeviceLogger("gen");
             Console.WriteLine($"Максимальне покоління: {GC.MaxGeneration}");
             Console.WriteLine($"Після створення:  gen {GC.GetGeneration(logger)}");
             GC.Collect();
@@ -384,7 +384,7 @@ namespace DeviceManagement
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void MakeGarbage()
         {
-            var list = new List<byte[]>();
+            List<byte[]> list = new List<byte[]>();
             for (int i = 0; i < 1000; i++)
             {
                 list.Add(new byte[1000]);
@@ -393,17 +393,27 @@ namespace DeviceManagement
 
         public static void LargeObjects()
         {
-            var small = new byte[1_000];
-            var large = new byte[100_000];  
+            byte[] small = new byte[1_000];
+            byte[] large = new byte[100_000];  
             Console.WriteLine($"Малий масив (1 КБ): gen {GC.GetGeneration(small)}");
             Console.WriteLine($"Великий масив (100 КБ): gen {GC.GetGeneration(large)}");
 
-            int g0 = GC.CollectionCount(0), g2 = GC.CollectionCount(2);
-            for (int i = 0; i < 500; i++) { var tmp = new byte[100_000]; GC.KeepAlive(tmp); }
+            int g0 = GC.CollectionCount(0); 
+            int g2 = GC.CollectionCount(2);
+            for (int i = 0; i < 500; i++) 
+            { 
+                byte[] temporaryArray = new byte[100_000]; 
+                GC.KeepAlive(temporaryArray); 
+            }
             Console.WriteLine($"Після 500 великих масивів: збирань gen0 +{GC.CollectionCount(0) - g0}, gen2 +{GC.CollectionCount(2) - g2}");
 
-            g0 = GC.CollectionCount(0); g2 = GC.CollectionCount(2);
-            for (int i = 0; i < 500; i++) { var tmp = new byte[1_000]; GC.KeepAlive(tmp); }
+            g0 = GC.CollectionCount(0); 
+            g2 = GC.CollectionCount(2);
+            for (int i = 0; i < 500; i++) 
+            { 
+                byte[] temporaryArray = new byte[1_000]; 
+                GC.KeepAlive(temporaryArray); 
+            }
             Console.WriteLine($"Після 500 малих масивів:   збирань gen0 +{GC.CollectionCount(0) - g0}, gen2 +{GC.CollectionCount(2) - g2}");
         }
 
@@ -414,13 +424,12 @@ namespace DeviceManagement
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            Console.WriteLine("(Фіналізатор мав спрацювати лише для \"returned\")");
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Abandon(string tag, bool returnToQueue)
         {
-            var logger = new DeviceLogger(tag);
+            DeviceLogger logger = new DeviceLogger(tag);
             GC.SuppressFinalize(logger);                  
             if (returnToQueue) GC.ReRegisterForFinalize(logger);  
         }
@@ -449,79 +458,85 @@ namespace DeviceManagement
             weakRef = new WeakReference(strong);
         }
 
-        private static void Print(string stage, WeakReference w)
+        private static void Print(string stage, WeakReference weakRef)
         {
             Console.WriteLine(stage);
-            Console.WriteLine("    IsAlive=" + w.IsAlive);
+            Console.WriteLine("IsAlive=" + weakRef.IsAlive);
         }
     }
 
     class Program
     {
-        static void Header(string text) => Console.WriteLine($"\n===== {text} =====");
-
         static void Main()
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-            Header("Виклик конструкторів (база -> похідний)");
-            var server = new Server();
+            Console.WriteLine($"\n===== Виклик конструкторів (база -> похідний) =====");
+            Server server = new Server();
 
-            Header("Інші пристрої");
-            var pc = new Computer("Офісний ПК", 8, 16);
-            var printer = new Printer();
-            var router = new Router("Роутер", "192.168.0.1");
-            var fileServer = new Server("Файловий сервер", 8, 64, 5);    
-            var colorPrinter = new Printer("Кольоровий принтер", true);    
+            Console.WriteLine($"\n===== Інші пристрої =====");
+            Computer pc = new Computer("Офісний ПК", 8, 16);
+            Printer printer = new Printer();
+            Router router = new Router("Роутер", "192.168.0.1");
+            Server fileServer = new Server("Файловий сервер", 8, 64, 5);
+            Printer colorPrinter = new Printer("Кольоровий принтер", true);
 
-            Header("Singleton з приватним конструктором");
-            var manager = DeviceManager.Instance;
+            Console.WriteLine($"\n===== Singleton з приватним конструктором =====");
+            DeviceManager manager = DeviceManager.Instance;
 
             Console.WriteLine($"Той самий екземпляр: {ReferenceEquals(manager, DeviceManager.Instance)}");
-            foreach (var d in new ComputerDevice[] { server, pc, printer, router, fileServer, colorPrinter })
+            foreach (ComputerDevice device in new ComputerDevice[] { server, pc, printer, router, fileServer, colorPrinter })
             {
-                manager.Add(d);
+                manager.Add(device);
             }
 
-            Header("Поліморфізм, virtual/override, логер (using)");
-            using (var logger = new DeviceLogger("main"))
+            Console.WriteLine($"\n===== Поліморфізм, virtual/override, логер (using) =====");
+            using (DeviceLogger logger = new DeviceLogger("main"))
             {
                 manager.RunAll(logger);
-            }   
+            }
 
-            Header("Метод-розширення");
-            foreach (var d in manager.Devices) Console.WriteLine("  " + d.ToShortInfo());
+            Console.WriteLine($"\n===== Метод-розширення =====");
+            foreach (ComputerDevice device in manager.Devices)
+            {
+                Console.WriteLine("  " + device.ToShortInfo());
+            }
+                
 
-            Header("Explicit implementation інтерфейсів");
+            Console.WriteLine($"\n===== Explicit implementation інтерфейсів =====");
 
             ((IPowerControllable)pc).Reset();      
-            IDiagnosable diag = pc;
-            diag.Reset();                         
+            IDiagnosable diagnosable = pc;
+            diagnosable.Reset();
 
-            Header("Властивість Temperature");
+            Console.WriteLine($"\n===== Властивість Temperature =====");
             server.Temperature = 60;               
-            try { server.Temperature = 500; }     
-            catch (ArgumentOutOfRangeException ex) { Console.WriteLine("  Помилка: " + ex.Message); }
-            Console.WriteLine("  " + server.GetReport());  
+            try 
+            { 
+                server.Temperature = 500; 
+            }     
+            catch (ArgumentOutOfRangeException exception) 
+            { 
+                Console.WriteLine("Помилка: " + exception.Message); 
+            }
+            Console.WriteLine(server.GetReport());  
             printer.InkPercent = 250;             
-            Console.WriteLine("  " + printer.GetReport());
+            Console.WriteLine(printer.GetReport());
 
-            Header("GC: покоління");
+            Console.WriteLine($"\n===== GC: покоління =====");
             GcDemo.Generations();
 
-            Header("GC: примусове збирання");
+            Console.WriteLine($"\n===== GC: примусове збирання =====");
             GcDemo.ForcedCollection();
 
-            Header("GC: великі об'єкти (LOH)");
+            Console.WriteLine($"\n===== GC: великі об'єкти (LOH) =====");
             GcDemo.LargeObjects();
 
-            Header("GC: черга фіналізації (Suppress/ReRegister)");
+            Console.WriteLine($"\n===== GC: черга фіналізації (Suppress/ReRegister) =====");
             GcDemo.FinalizationQueue();
 
-            Header("GC: WeakReference");
+            Console.WriteLine($"\n===== GC: WeakReference =====");
             GcDemo.WeakReferences();
-
-            Console.WriteLine("\nГотово.");
         }
     }
 }
